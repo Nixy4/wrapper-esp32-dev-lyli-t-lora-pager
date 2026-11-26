@@ -982,6 +982,8 @@ CONFIG_PARTITION_TABLE_MD5=y
 # CONFIG_WRAPPER_ESP32_BOARD_M5STACK_CORE_S3 is not set
 # CONFIG_WRAPPER_ESP32_BOARD_M5STACK_CARDPUTER is not set
 CONFIG_WRAPPER_ESP32_BOARD_LILYGO_T_LORA_PAGER=y
+# default:
+# CONFIG_WRAPPER_ESP32_POWERHUB is not set
 # end of Wrapper-ESP32
 
 #
@@ -3728,81 +3730,6 @@ CONFIG_ELF_LOADER_NUMBER_SYMBOLS=32
 # end of Espressif ELF Loader Configuration
 
 #
-# Camera configuration
-#
-# default:
-CONFIG_OV7670_SUPPORT=y
-# default:
-CONFIG_OV7725_SUPPORT=y
-# default:
-CONFIG_NT99141_SUPPORT=y
-# default:
-CONFIG_OV2640_SUPPORT=y
-# default:
-CONFIG_OV3660_SUPPORT=y
-# default:
-CONFIG_OV5640_SUPPORT=y
-# default:
-# CONFIG_CAMERA_AF_SUPPORT is not set
-# default:
-CONFIG_GC2145_SUPPORT=y
-# default:
-CONFIG_GC032A_SUPPORT=y
-# default:
-CONFIG_GC0308_SUPPORT=y
-# default:
-CONFIG_BF3005_SUPPORT=y
-# default:
-CONFIG_BF20A6_SUPPORT=y
-# default:
-# CONFIG_SC101IOT_SUPPORT is not set
-# default:
-CONFIG_SC030IOT_SUPPORT=y
-# default:
-# CONFIG_SC031GS_SUPPORT is not set
-# default:
-CONFIG_HM1055_SUPPORT=y
-# default:
-CONFIG_HM0360_SUPPORT=y
-# default:
-CONFIG_MEGA_CCM_SUPPORT=y
-# default:
-# CONFIG_SCCB_HARDWARE_I2C_DRIVER_LEGACY is not set
-# default:
-CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW=y
-# default:
-# CONFIG_SCCB_HARDWARE_I2C_PORT0 is not set
-# default:
-CONFIG_SCCB_HARDWARE_I2C_PORT1=y
-# default:
-CONFIG_SCCB_CLK_FREQ=100000
-# default:
-# CONFIG_GC_SENSOR_WINDOWING_MODE is not set
-# default:
-CONFIG_GC_SENSOR_SUBSAMPLE_MODE=y
-# default:
-CONFIG_CAMERA_TASK_STACK_SIZE=4096
-# default:
-CONFIG_CAMERA_CORE0=y
-# default:
-# CONFIG_CAMERA_CORE1 is not set
-# default:
-# CONFIG_CAMERA_NO_AFFINITY is not set
-# default:
-CONFIG_CAMERA_DMA_BUFFER_SIZE_MAX=32768
-# default:
-# CONFIG_CAMERA_PSRAM_DMA is not set
-# default:
-CONFIG_CAMERA_JPEG_MODE_FRAME_SIZE_AUTO=y
-# default:
-# CONFIG_CAMERA_JPEG_MODE_FRAME_SIZE_CUSTOM is not set
-# default:
-# CONFIG_CAMERA_CONVERTER_ENABLED is not set
-# default:
-# CONFIG_LCD_CAM_ISR_IRAM_SAFE is not set
-# end of Camera configuration
-
-#
 # Audio Codec Device Configuration
 #
 # default:
@@ -3838,13 +3765,6 @@ CONFIG_CODEC_TAS5805M_SUPPORT=y
 # end of Audio Codec Device Configuration
 
 #
-# JPEG Decoder
-#
-# default:
-CONFIG_JD_USE_ROM=y
-# end of JPEG Decoder
-
-#
 # ESP LCD TOUCH
 #
 # default:
@@ -3857,56 +3777,6 @@ CONFIG_ESP_LCD_TOUCH_MAX_BUTTONS=1
 # ESP LVGL PORT
 #
 # end of ESP LVGL PORT
-
-#
-# Board Support Package
-#
-# default:
-CONFIG_BSP_ERROR_CHECK=y
-
-#
-# I2C
-#
-# default:
-CONFIG_BSP_I2C_NUM=1
-# default:
-CONFIG_BSP_I2C_FAST_MODE=y
-# default:
-CONFIG_BSP_I2C_CLK_SPEED_HZ=400000
-# end of I2C
-
-#
-# SPIFFS - Virtual File System
-#
-# default:
-# CONFIG_BSP_SPIFFS_FORMAT_ON_MOUNT_FAIL is not set
-# default:
-CONFIG_BSP_SPIFFS_MOUNT_POINT="/spiffs"
-# default:
-CONFIG_BSP_SPIFFS_PARTITION_LABEL="storage"
-# default:
-CONFIG_BSP_SPIFFS_MAX_FILES=5
-# end of SPIFFS - Virtual File System
-
-#
-# SD card - Virtual File System
-#
-# default:
-# CONFIG_BSP_SD_FORMAT_ON_MOUNT_FAIL is not set
-# default:
-CONFIG_BSP_SD_MOUNT_POINT="/sdcard"
-# end of SD card - Virtual File System
-
-#
-# Display
-#
-# default:
-CONFIG_BSP_DISPLAY_BRIGHTNESS_LEDC_CH=1
-# end of Display
-
-# default:
-CONFIG_BSP_I2S_NUM=1
-# end of Board Support Package
 
 #
 # LVGL configuration

@@ -1,3 +1,6 @@
 dependencies:
   idf: '>=5.5.1'
+  # 锁定 lvgl 版本：9.6.0 起 LV_MEM_SIZE_KILOBYTES / LV_ASSERT_HANDLER_INCLUDE
+  # 触发 -Werror=cpp 弃用告警，与当前 esp_lvgl_port v2 不兼容。
+  lvgl/lvgl: "9.5.0"
 

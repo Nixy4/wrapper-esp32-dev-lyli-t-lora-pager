@@ -63,7 +63,7 @@ dependencies:
       require: private
       version: '>=4.4.2'
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     version: 1.2.1
   espressif/esp_lcd_touch_ft5x06:
@@ -116,11 +116,12 @@ direct_dependencies:
 - espressif/elf_loader
 - espressif/esp_codec_dev
 - espressif/esp_lcd_ili9341
+- espressif/esp_lcd_touch
 - espressif/esp_lcd_touch_ft5x06
 - espressif/esp_lvgl_port
 - idf
 - jbrilha/esp_lcd_st7789
 - lvgl/lvgl
-manifest_hash: 1e259864d453eeefd234d9e964f78f4042b3219cba2330c2d4f7aaff89dbdbba
+manifest_hash: d5fdec45e3d4f1ad3e77e70b739f82ff2b45633148f4f48066ff70fa97ffdf5d
 target: esp32s3
 version: 3.0.0

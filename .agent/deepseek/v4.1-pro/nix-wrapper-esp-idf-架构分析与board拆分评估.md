@@ -315,3 +315,192 @@ nix-board-esp-idf (BSP / 设备编排器, REQUIRES nix-wrapper-esp-idf)
 
 > 注：`device/` 下的模块级设备（`*_keyboard`、`comx_lte`、`unit_extio2`）**未被改动**，
 > 保留在 wrapper，符合「设备可独立使用」的解耦设计。
+
+---
+
+## 9. 板级依赖下放的风险评估 与 wrapper 条件编译可行性（2026-11-26）
+
+### 9.1 依赖现状与真实耦合
+
+wrapper 中依赖 registry 组件的位置（`src/` 实测）：
+
+| wrapper 位置 | 依赖组件 | 代码引用方式 |
+| --- | --- | --- |
+| `device/ili9341.hpp` | `espressif/esp_lcd_ili9341` | **硬 include**，无守卫 |
+| `device/ili9881c.hpp` | `espressif/esp_lcd_ili9881c` | **硬 include**，无守卫 |
+| `device/gt911.hpp` `.cpp` | `espressif/esp_lcd_touch_gt911` | `#if __has_include(...)` 守卫 |
+| `device/pi4ioe5v6408.hpp` | `espressif/esp_io_expander_pi4ioe5v6408` | `#if __has_include("esp_io_expander.h")` |
+| `registry/touch.hpp` | `espressif/esp_lcd_touch` | 硬 include，**且未在 manifest 显式声明**（靠 ft5x06 / gt911 传递获得） |
+
+这 4 个 device 驱动的**实际使用者只有 board 代码**：
+
+- `ili9341` → `board/m5stack/core-s3.cpp`
+- `ili9881c` / `gt911` / `pi4ioe5v6408` → `board/m5stack/tab5.{hpp,cpp}`
+
+其余 device（xl9555 / bq25896 / tca8418 / axp2101 / aw9523 / ssd1306 / ip5306 / st7796）
+只依赖 IDF 本体，`st7796` 更是本地移植（源 LilyGoLib），没有 registry 依赖。
+
+### 9.2 直接把依赖下放到 board、代码不动的后果（4 类）
+
+1. **编译期直接失败**：`ili9341.hpp`、`ili9881c.hpp` 无条件 include 组件头。
+   wrapper 的 TU 中找不到该头 → `fatal error: esp_lcd_ili9341.h: No such file`。
+   （IDF 的 include 目录只经 REQUIRES 逐级**向下**传播，board 的 REQUIRES 不会回流到 wrapper）
+
+2. **静默功能丢失（最隐蔽）**：`gt911` / `pi4ioe5v6408` 用 `__has_include` 守卫。
+   依赖下放后 wrapper 的 TU 中 `__has_include` 为 false → 头文件整体被跳过、`.cpp` 编译成空。
+   **编译不报错**，直到 board 调用这些类时在**链接期**报 `undefined reference`。
+
+3. **ODR 违例风险**：`__has_include` 是**逐 TU（translation unit）求值**的。
+   board 的 TU 能看到组件头（board 有 REQUIRES）→ 类定义存在；wrapper 的 TU 看不到 → 类定义不存在。
+   同一头文件在不同 TU 展开结果不同，属于未定义行为。
+
+4. **隐式传递依赖断裂**：`registry/touch.hpp` 硬 include `esp_lcd_touch.h`，
+   但 `idf_component.yml` 里**从未直接声明** `espressif/esp_lcd_touch`，只靠
+   `esp_lcd_touch_ft5x06` / `esp_lcd_touch_gt911` 传递。这两个一旦下放到 board，
+   `esp_lcd_touch` 就会从 wrapper 的 REQUIRES 闭包里消失 → `registry/touch` 编译失败。
+   **这是当前已存在的隐藏耦合**，无论是否拆分都应先补上显式声明。
+
+### 9.3 wrapper 能否「自动检测环境是否提供某组件并自动启用编译」—— 可以，但必须在 CMake 层做
+
+#### 实测（在 wrapper/CMakeLists.txt 中打印检测结果，`idf.py reconfigure`）
+
+由于 IDF 会把每个组件的 CMakeLists 执行**两遍**（第一遍：`__component_get_requirements`
+早期的脚本模式实例，用于展开 REQUIRES；第二遍：正式处理并建库），检测表达式必须两遍结果一致：
+
+| 检测表达式 | 第一遍 | 第二遍 | 可用 |
+| --- | --- | --- | --- |
+| `TARGET idf::espressif__esp_lcd_ili9341` | NO | YES | ❌ 不一致 |
+| `idf_build_get_property(bc BUILD_COMPONENTS)` 查列表 | 空（0 项） | 148 项 | ❌ 不一致 |
+| `"___idf_espressif__esp_lcd_ili9341" IN_LIST BUILD_COMPONENT_TARGETS` | YES | YES | ✅ |
+| 以上对未安装组件（s3 下的 gt911） | NO | NO | ✅ 一致 |
+
+结论：
+
+- **managed component 的组件名带命名空间前缀**，形如 `espressif__esp_lcd_ili9341`
+  （不是 `esp_lcd_ili9341`）。
+- `idf::<name>` 别名在 REQUIRES 展开阶段还不存在，**不能**用于条件 REQUIRES。
+- `BUILD_COMPONENTS` 在该阶段为空，**不能**用。
+- 可用的稳定信号是 `BUILD_COMPONENT_TARGETS` 里的占位 target `___idf_<ns>__<name>`
+  （占位 target 在 `__component_add` 阶段创建，早于任何组件 CMakeLists）。
+- 组件因 `rules`（如 `target == esp32p4`）未安装时，检测结果为「不存在」，行为正确。
+
+> 注意：`___idf_` 是 IDF 内部命名约定，跨 IDF 大版本可能变化；升级 IDF时需回归验证。
+
+#### 可用的实现骨架（方案 B）
+
+```cmake
+# 1) 能力探测（两遍一致）
+idf_build_get_property(__build_component_targets BUILD_COMPONENT_TARGETS)
+function(wrapper_component_available out name)
+  if("___idf_${name}" IN_LIST __build_component_targets)
+    set(${out} TRUE PARENT_SCOPE)
+  else()
+    set(${out} FALSE PARENT_SCOPE)
+  endif()
+endfunction()
+
+# 2) 条件加入源文件 + REQUIRES + 能力宏
+wrapper_component_available(HAS_ILI9341 espressif__esp_lcd_ili9341)
+if(HAS_ILI9341)
+  list(APPEND SOURCES src/device/ili9341.cpp)
+  list(APPEND REQUIRES espressif__esp_lcd_ili9341)
+endif()
+
+idf_component_register(SRCS ${SOURCES} INCLUDE_DIRS ${INCLUDE_DIRS} REQUIRES ${REQUIRES})
+
+# 3) 能力宏用 PUBLIC 传播给依赖方（board），保证所有 TU 看到一致定义 → 规避 ODR
+idf_component_get_property(__lib ${COMPONENT_NAME} COMPONENT_LIB)
+if(HAS_ILI9341)
+  target_compile_definitions(${__lib} PUBLIC WRAPPER_HAS_ILI9341=1)
+endif()
+```
+
+头文件侧：
+
+```cpp
+#pragma once
+#if defined(WRAPPER_HAS_ILI9341)   // 不要用 __has_include（per-TU 求值会 ODR 分裂）
+#include "esp_lcd_ili9341.h"
+class Ili9341 { ... };
+#endif
+```
+
+#### 方案 B 的固有局限
+
+- 组件是否被**下载**取决于 `idf_component.yml`：能力检测只能决定「环境中已存在时是否启用」。
+  若 wrapper 单用（无 board），组件不会被下载 → 该能力自动关闭，符合预期；
+  但反过来「环境里恰好装了但没人用」也会被自动启用，属可接受但需知晓的行为。
+- 条件 REQUIRES 仍要求 wrapper 自己编得通，即**代码与依赖必须同时条件化**，只条件化依赖没有意义。
+- 拆分后若 board 需要这些类，board 必须自己 REQUIRES 对应组件（能力宏经 PUBLIC 传播，能保证声明一致）。
+
+### 9.4 结论与建议
+
+| 方案 | 做法 | 评价 |
+| --- | --- | --- |
+| **A（推荐）** | 把 `device/ili9341`、`device/ili9881c`、`device/gt911`、`device/pi4ioe5v6408` **连同依赖一起**移到 `nix-board-esp-idf` | 这 4 个驱动只被 board 使用，本质是板级显示/IO 封装；移动后 wrapper/device 零 registry 依赖，不需要条件编译复杂度，也无 ODR/链接隐患 |
+| B（可选） | 依赖下放 board，wrapper 内用 CMake 能力检测 + 条件编译 | 技术上可行（已实测），但需维护 `___idf_` 内部命名依赖、能力宏传播、两遍一致性；复杂度换来的收益仅是「wrapper 单用时也能按需启用」 |
+| 混合 | 依赖留在 wrapper（带 `rules: target == ...`），仅做能力检测编译 | 拆分意义被削弱，仅隔离了编排逻辑 |
+
+**推荐 A**，并附两项必须的前置修复：
+
+1. `registry/touch.hpp` 显式声明 `espressif/esp_lcd_touch`（补当前隐藏的传递依赖）。
+2. 若保留 `gt911` / `pi4ioe5v6408` 在 wrapper（不推荐），必须把 `__has_include` 改为
+   CMake 注入的能力宏，避免 ODR 与静默链接失败。
+
+---
+
+## 10. 最终决策（方案 C）：wrapper 全量依赖，board 只依赖 wrapper
+
+### 10.1 决策
+
+综合「device 层全部保留在 wrapper（未来可能有其它板卡复用这些设备）」的定位，
+**不采用**第 9 节的方案 A（依赖下放）与方案 B（条件编译），改为：
+
+> **wrapper 的 `idf_component.yml` 保留所有依赖组件配置，默认启用全部功能与依赖；
+> 拆出的 `nix-board-esp-idf` 只通过 `REQUIRES nix-wrapper-esp-idf` 获得底层能力，
+> 不自行声明这些组件依赖。**
+
+- device 层的设备封装及其所需 registry 组件（`esp_lcd_ili9341` / `esp_lcd_ili9881c` /
+  `esp_lcd_touch_gt911` / `esp_io_expander_pi4ioe5v6408` / `esp_lcd_st7789` /
+  `esp_lcd_touch_ft5x06` / `esp_codec_dev` / `esp_lvgl_port` / `elf_loader` / `esp_lcd_touch`）
+  全部留在 wrapper 并声明为 `public`。
+- board 项目（`nix-board-esp-idf`）依赖 wrapper 后，这些 public 依赖经 REQUIRES 闭包
+  自动传递，board 源码可直接使用对应头文件，无需重复声明。
+- 「按开发板裁剪无用组件」作为后续优化项，不在本次实现（届时再评估方案 B 的能力检测
+  或组件瘦身策略）。
+
+### 10.2 本决策下的关键点
+
+1. **不用再纠结依赖下放的 4 类风险**（编译硬失败 / 静默链接失败 / ODR / 传递依赖断裂）：
+   依赖不下放，风险自然消失。
+2. **`__has_include` 守卫保留**：`gt911` / `pi4ioe5v6408` 目前用 `__has_include`。
+   在「wrapper 全量依赖」前提下，wrapper 自身的 TU 一定能看到对应组件头（因 public
+   依赖在 wrapper 内可用），`__has_include` 恒为 true，不会产生 ODR 分裂。
+   —— 前提是这些组件在 wrapper 的 `idf_component.yml` 中确实已声明（已满足）。
+3. **`registry/touch.hpp` 的隐藏耦合必须显式化**（已修复）：`esp_lcd_touch.h` 此前靠
+   `esp_lcd_touch_ft5x06` 传递提供。若 board 项目只依赖 wrapper 而不直接依赖 ft5x06，
+   只要 wrapper 显式 `public` 声明了 `espressif/esp_lcd_touch`，board 侧仍能正确展开。
+
+### 10.3 本次改动（已执行并验证）
+
+- `idf_component.yml`：新增 `espressif/esp_lcd_touch`（`public: true`, `version: ^1.2.0`），
+  显式化 `registry/touch.hpp` 依赖。
+- 验证：`idf.py reconfigure` + `idf.py build` 通过；`dependencies.lock` 中
+  `espressif/esp_lcd_touch` 进入 `direct_dependencies`；`lvgl/lvgl` 保持 `9.5.0` 未升级。
+
+### 10.4 最终决定（已确认）
+
+- **死依赖不恢复**：`esp32-camera`（纯死依赖）、`m5stack_core_s3` / `m5stack_tab5`
+  （官方 BSP，手写 board 代码未引用）保持删除状态，不再加入 `idf_component.yml`。
+- **PowerHub 相关错误配置项已删除**：
+  - 澄清：M5Stack PowerHub 是**独立模块/开发板**，属板级代码，不属于 wrapper 通用能力。
+    之前在「拆分前清理」中为其新增的 `CONFIG_WRAPPER_ESP32_POWERHUB` Kconfig 项及
+    「与开发板解耦、可按需启用」的描述是**错误的**。
+  - 处理：删除 `Kconfig.projbuild` 中的 `CONFIG_WRAPPER_ESP32_POWERHUB` 配置项，
+    删除 `CMakeLists.txt` 中的 `if(CONFIG_WRAPPER_ESP32_POWERHUB)` 门控（改为注释），
+    并从 `sdkconfig` 移除残留的 `# CONFIG_WRAPPER_ESP32_POWERHUB is not set`。
+  - `powerhub.cpp` 不再参与 wrapper 编译（`build/build.ninja` 中出现 0 次）。
+  - `powerhub.cpp` / `powerhub.hpp` 源码**保留**，待后续建立新工作区独立 board 时
+    一并迁移。注：其实现本就不完善（`powerhub.hpp` 的空 `PowerHub` 单例与
+    `powerhub.cpp` 的 `PowerHubI2c` 实现脱节），迁移时需一并修正。
+- **后续计划**：另建新工作区继续，独立 board 部分为 `nix-board-esp-idf`。
